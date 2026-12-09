@@ -82,6 +82,42 @@ static void drawMiniWmoIcon(DisplayType& d, int wmo, int16_t cx, int16_t cy) {
     }
 }
 
+static void drawUmbrellaGlyph(DisplayType& d, int16_t cx, int16_t cy, uint16_t canopyCol) {
+    // Upper dome canopy (7px radius semicircle) + top tip
+    d.fillCircle(cx, cy + 1, 7, canopyCol);
+    d.fillRect(cx - 8, cy + 1, 17, 9, C_WHITE);
+    d.drawFastHLine(cx - 7, cy, 15, canopyCol);
+    d.drawFastVLine(cx, cy - 8, 3, C_BLACK);
+
+    // Shaft & J-hook handle
+    d.drawFastVLine(cx, cy + 1, 7, C_BLACK);
+    d.drawFastHLine(cx, cy + 7, 3, C_BLACK);
+    d.drawPixel(cx + 2, cy + 6, C_BLACK);
+}
+
+static void drawUvSunGlyph(DisplayType& d, int16_t cx, int16_t cy) {
+    // Short red rays around yellow sun disc
+    d.drawFastVLine(cx, cy - 8, 2, C_RED);
+    d.drawFastVLine(cx, cy + 7, 2, C_RED);
+    d.drawFastHLine(cx - 8, cy, 2, C_RED);
+    d.drawFastHLine(cx + 7, cy, 2, C_RED);
+    d.drawPixel(cx - 6, cy - 6, C_RED);
+    d.drawPixel(cx + 6, cy - 6, C_RED);
+    d.drawPixel(cx - 6, cy + 6, C_RED);
+    d.drawPixel(cx + 6, cy + 6, C_RED);
+
+    // Sun body
+    d.fillCircle(cx, cy, 5, C_YELLOW);
+    d.drawCircle(cx, cy, 5, C_BLACK);
+
+    // Black sunglasses across face (3x2 tapered lenses with 1px bridge gap)
+    d.drawFastHLine(cx - 4, cy - 1, 9, C_BLACK);
+    d.fillRect(cx - 3, cy - 1, 3, 2, C_BLACK);
+    d.fillRect(cx + 1, cy - 1, 3, 2, C_BLACK);
+    d.drawFastHLine(cx - 2, cy + 1, 2, C_BLACK);
+    d.drawFastHLine(cx + 1, cy + 1, 2, C_BLACK);
+}
+
 static void drawSunHorizonGlyph(DisplayType& d, int16_t cx, int16_t cy, bool isRise) {
     uint16_t sunCol = isRise ? C_YELLOW : C_RED;
     d.fillCircle(cx, cy + 1, 6, sunCol);
@@ -103,147 +139,156 @@ void renderWeatherPage(DisplayType& d, const struct tm& nowTm,
     do {
         d.fillScreen(C_WHITE);
 
-        const char* modeBadge = st.isHoliday ? "公眾假期" : (st.isWorkingDay ? "工作日" : "週末");
-        uint16_t badgeCol = st.isHoliday ? C_RED : (st.isWorkingDay ? C_GREEN : C_BLUE);
-        drawTopHeader(d, nowTm, modeBadge, badgeCol, st);
+        drawTopHeader(d, nowTm, st);
 
-        // ===== Left Main Card: Outdoor (HKO) + Sunrise/Sunset + Indoor (SHT40) =====
-        d.drawRoundRect(16, 60, 442, 362, 10, C_BLACK);
-        d.drawRoundRect(17, 61, 440, 360, 9, C_BLACK);
+        // ===== Left Main Card (50%): Outdoor (HKO) + Sunrise/Sunset + Indoor (SHT40) =====
+        d.drawRoundRect(16, 60, 378, 362, 10, C_BLACK);
+        d.drawRoundRect(17, 61, 376, 360, 9, C_BLACK);
 
         char stationHdr[48];
         snprintf(stationHdr, sizeof(stationHdr), "室外實況・%s", w.stationName);
-        gFonts.drawText(d, FONT_SM, 32, 70, stationHdr, C_BLUE);
+        gFonts.drawText(d, FONT_SM, 28, 70, stationHdr, C_BLUE);
 
         if (w.valid) {
             char upd[48];
             snprintf(upd, sizeof(upd), "天文台 %s", w.updateTime);
-            gFonts.drawRightText(d, FONT_SM, 442, 70, upd, C_BLACK);
+            gFonts.drawRightText(d, FONT_SM, 380, 70, upd, C_BLACK);
 
-            drawHkoIcon(d, w.iconCode, 86, 138, 1.0f);
+            drawHkoIcon(d, w.iconCode, 64, 136, 0.85f);
 
             char tempBuf[16];
             snprintf(tempBuf, sizeof(tempBuf), "%d°", w.tkoTemp);
-            gFonts.drawText(d, FONT_BIG, 152, 100, tempBuf, C_BLACK);
+            gFonts.drawText(d, FONT_BIG, 112, 100, tempBuf, C_BLACK);
 
-            gFonts.drawText(d, FONT_MD, 284, 100, w.weatherDesc, C_BLACK);
+            uint8_t descFont = (gFonts.measureText(FONT_MD, w.weatherDesc) <= 146) ? FONT_MD : FONT_SM;
+            gFonts.drawText(d, descFont, 236, (descFont == FONT_MD) ? 100 : 104, w.weatherDesc, C_BLACK);
 
             char rhBuf[24];
             snprintf(rhBuf, sizeof(rhBuf), "相對濕度 %d%%", w.humidity);
-            gFonts.drawText(d, FONT_SM, 284, 134, rhBuf, C_BLUE);
+            gFonts.drawText(d, FONT_SM, 236, 134, rhBuf, C_BLUE);
 
             if (w.uvIndex >= 0) {
                 char uvBuf[48];
                 snprintf(uvBuf, sizeof(uvBuf), "紫外線 %d (%s)", w.uvIndex, w.uvDesc);
-                gFonts.drawText(d, FONT_SM, 284, 160, uvBuf, C_RED);
+                gFonts.drawText(d, FONT_SM, 236, 160, uvBuf, C_RED);
             } else {
                 char hkoBuf[32];
                 snprintf(hkoBuf, sizeof(hkoBuf), "天文台總部 %d°C", w.hkoTemp);
-                gFonts.drawText(d, FONT_SM, 284, 160, hkoBuf, C_BLACK);
+                gFonts.drawText(d, FONT_SM, 236, 160, hkoBuf, C_BLACK);
             }
         } else {
-            gFonts.drawText(d, FONT_MD, 34, 126, "暫時無法獲取天文台數據", C_RED);
+            gFonts.drawText(d, FONT_MD, 28, 126, "暫時無法獲取天文台數據", C_RED);
         }
 
-        // Sunrise & Sunset Bar (y=186..212)
-        d.drawRoundRect(30, 186, 414, 28, 5, C_BLACK);
-        drawSunHorizonGlyph(d, 50, 200, true);
+        // Sunrise & Sunset Bar (y=186..214)
+        d.drawRoundRect(28, 186, 354, 28, 5, C_BLACK);
+        drawSunHorizonGlyph(d, 44, 200, true);
         char srBuf[24], ssBuf[24];
         snprintf(srBuf, sizeof(srBuf), "今日日出 %s", w.sunValid ? w.sunrise : "--:--");
         snprintf(ssBuf, sizeof(ssBuf), "今日日落 %s", w.sunValid ? w.sunset  : "--:--");
-        gFonts.drawText(d, FONT_SM, 66, 189, srBuf, C_BLACK);
-        d.drawFastVLine(237, 190, 20, C_BLACK);
-        drawSunHorizonGlyph(d, 258, 200, false);
-        gFonts.drawText(d, FONT_SM, 274, 189, ssBuf, C_BLACK);
+        gFonts.drawText(d, FONT_SM, 58, 189, srBuf, C_BLACK);
+        d.drawFastVLine(205, 190, 20, C_BLACK);
+        drawSunHorizonGlyph(d, 221, 200, false);
+        gFonts.drawText(d, FONT_SM, 235, 189, ssBuf, C_BLACK);
 
         // Warning / Status Pill (y=220..252)
         if (w.warningText[0] != '\0') {
-            d.fillRoundRect(30, 220, 414, 32, 6, C_RED);
+            d.fillRoundRect(28, 220, 354, 32, 6, C_RED);
             char wBuf[96];
             strlcpy(wBuf, w.warningText, sizeof(wBuf));
-            gFonts.drawText(d, FONT_SM, 40, 225, wBuf, C_WHITE);
+            gFonts.drawText(d, FONT_SM, 38, 225, wBuf, C_WHITE);
         } else {
-            d.fillRoundRect(30, 220, 414, 32, 6, C_YELLOW);
+            d.fillRoundRect(28, 220, 354, 32, 6, C_YELLOW);
             char nextBuf[80];
             snprintf(nextBuf, sizeof(nextBuf), "目前無生效警告・下次更新 %02d:%02d",
                      st.nextWakeHour, st.nextWakeMin);
-            gFonts.drawCenteredText(d, FONT_SM, 237, 225, nextBuf, C_BLACK);
+            gFonts.drawCenteredText(d, FONT_SM, 205, 225, nextBuf, C_BLACK);
         }
 
-        d.drawFastHLine(30, 262, 414, C_BLACK);
+        d.drawFastHLine(28, 262, 354, C_BLACK);
 
         // Indoor SHT40 Section (y=272..414)
-        gFonts.drawText(d, FONT_SM, 32, 274, "室內環境感測 (SHT40)", C_GREEN);
+        gFonts.drawText(d, FONT_SM, 28, 274, "室內環境感測 (SHT40)", C_GREEN);
         if (st.shtValid) {
             char inTemp[16];
             snprintf(inTemp, sizeof(inTemp), "%.1f°", st.indoorTemp);
-            gFonts.drawText(d, FONT_BIG, 32, 314, inTemp, C_BLACK);
+            gFonts.drawText(d, FONT_BIG, 28, 314, inTemp, C_BLACK);
 
             char inRh[16];
             snprintf(inRh, sizeof(inRh), "%d%%", (int)(st.indoorRh + 0.5f));
-            gFonts.drawText(d, FONT_LG, 244, 318, inRh, C_BLUE);
-            gFonts.drawText(d, FONT_SM, 244, 362, "室內濕度", C_BLACK);
+            gFonts.drawText(d, FONT_LG, 216, 318, inRh, C_BLUE);
+            gFonts.drawText(d, FONT_SM, 216, 362, "室內濕度", C_BLACK);
 
             const char* comfort = "舒適";
             uint16_t comCol = C_GREEN;
             getComfortLabel(st.indoorTemp, st.indoorRh, comfort, comCol);
-            d.fillRoundRect(344, 322, 96, 42, 8, comCol);
+            d.fillRoundRect(298, 322, 84, 42, 8, comCol);
             uint16_t comFg = (comCol == C_YELLOW) ? C_BLACK : C_WHITE;
-            gFonts.drawCenteredText(d, FONT_MD, 392, 329, comfort, comFg);
+            gFonts.drawCenteredText(d, FONT_MD, 340, 329, comfort, comFg);
         } else {
-            gFonts.drawText(d, FONT_MD, 32, 330, "SHT40 未就緒", C_RED);
+            gFonts.drawText(d, FONT_MD, 28, 330, "SHT40 未就緒", C_RED);
         }
 
-        // ===== Right Top Card: Tomorrow Forecast (y=60..208) =====
+        // ===== Right Top Card (50%): Tomorrow Forecast (y=60..208) =====
         int tmrIdx = findTomorrowIndex(nowTm, w);
-        d.fillRoundRect(472, 60, 312, 148, 10, C_BLUE);
+        d.fillRoundRect(406, 60, 378, 148, 10, C_BLUE);
 
         if (tmrIdx >= 0) {
             const ForecastDay& tmr = w.days[tmrIdx];
             char tmrHdr[40];
             snprintf(tmrHdr, sizeof(tmrHdr), "明日・%s", tmr.weekStr);
-            gFonts.drawText(d, FONT_SM, 488, 70, tmrHdr, C_YELLOW);
+            gFonts.drawText(d, FONT_SM, 422, 70, tmrHdr, C_YELLOW);
             gFonts.drawRightText(d, FONT_SM, 770, 70, tmr.dateShort, C_WHITE);
 
             char rangeBuf[24];
             snprintf(rangeBuf, sizeof(rangeBuf), "%d° – %d°C", tmr.minTemp, tmr.maxTemp);
-            gFonts.drawText(d, FONT_LG, 488, 96, rangeBuf, C_WHITE);
+            gFonts.drawText(d, FONT_LG, 422, 96, rangeBuf, C_WHITE);
 
             d.fillRoundRect(714, 94, 58, 50, 7, C_WHITE);
             drawHkoIcon(d, tmr.iconCode, 743, 119, 0.48f);
 
-            gFonts.drawWrappedText(d, FONT_SM, 488, 134, 218, 2, 2, tmr.weather, C_WHITE);
+            gFonts.drawWrappedText(d, FONT_SM, 422, 134, 284, 2, 2, tmr.weather, C_WHITE);
 
             char rhLine[48];
             snprintf(rhLine, sizeof(rhLine), "濕度 %d–%d%% ・ 降雨：%s",
                      tmr.minRh, tmr.maxRh, tmr.psr);
-            gFonts.drawText(d, FONT_SM, 488, 182, rhLine, C_YELLOW);
+            gFonts.drawText(d, FONT_SM, 422, 182, rhLine, C_YELLOW);
         } else {
-            gFonts.drawText(d, FONT_MD, 488, 90, "明日天氣預報", C_YELLOW);
-            gFonts.drawText(d, FONT_SM, 488, 136, "未能讀取預報資料", C_WHITE);
+            gFonts.drawText(d, FONT_MD, 422, 90, "明日天氣預報", C_YELLOW);
+            gFonts.drawText(d, FONT_SM, 422, 136, "未能讀取預報資料", C_WHITE);
         }
 
-        // ===== Right Bottom Card: Next 6 Hours Hour-by-Hour (y=216..422) =====
-        d.drawRoundRect(472, 216, 312, 206, 10, C_BLACK);
-        d.drawRoundRect(473, 217, 310, 204, 9, C_BLACK);
-        d.fillRoundRect(474, 218, 308, 30, 8, C_BLACK);
-        gFonts.drawCenteredText(d, FONT_SM, 628, 222, "未來 6 小時逐時天氣", C_YELLOW);
+        // ===== Right Bottom Card (50%): Next 6 Hours Hour-by-Hour (y=216..422) =====
+        d.drawRoundRect(406, 216, 378, 206, 10, C_BLACK);
+        d.drawRoundRect(407, 217, 376, 204, 9, C_BLACK);
+        d.fillRoundRect(408, 218, 374, 30, 8, C_BLACK);
+        gFonts.drawCenteredText(d, FONT_SM, 595, 222, "未來 6 小時逐時天氣", C_YELLOW);
 
         if (w.hourlyValid) {
             for (int i = 0; i < 6; i++) {
                 int16_t ry = 252 + i * 27;
-                if (i > 0) d.drawFastHLine(484, ry - 1, 288, C_BLACK);
+                if (i > 0) d.drawFastHLine(418, ry - 1, 354, C_BLACK);
                 const HourlyPoint& hp = w.hourly[i];
                 if (!hp.valid) continue;
 
-                gFonts.drawText(d, FONT_SM, 484, ry + 3, hp.timeHm, C_BLACK);
-                drawMiniWmoIcon(d, hp.wmoCode, 554, ry + 13);
-                gFonts.drawText(d, FONT_SM, 574, ry + 3, wmoToShortTc(hp.wmoCode), C_BLACK);
+                gFonts.drawText(d, FONT_SM, 418, ry + 3, hp.timeHm, C_BLACK);
+                drawMiniWmoIcon(d, hp.wmoCode, 497, ry + 13);
+                gFonts.drawText(d, FONT_SM, 511, ry + 3, wmoToShortTc(hp.wmoCode), C_BLACK);
 
                 char rainBuf[12];
                 snprintf(rainBuf, sizeof(rainBuf), "%d%%", hp.rainProb);
                 uint16_t rainCol = (hp.rainProb >= 60) ? C_RED : ((hp.rainProb >= 20) ? C_BLUE : C_BLACK);
-                gFonts.drawRightText(d, FONT_SM, 704, ry + 3, rainBuf, rainCol);
+                int16_t rainW = gFonts.measureText(FONT_SM, rainBuf);
+                uint16_t umbCol = (hp.rainProb >= 60) ? C_RED : C_BLUE;
+                drawUmbrellaGlyph(d, 625 - rainW - 11, ry + 13, umbCol);
+                gFonts.drawRightText(d, FONT_SM, 625, ry + 3, rainBuf, rainCol);
+
+                char uvBuf[12];
+                snprintf(uvBuf, sizeof(uvBuf), "UV%d", hp.uvIndex);
+                uint16_t uvCol = (hp.uvIndex >= 6) ? C_RED : ((hp.uvIndex >= 3) ? C_BLUE : C_BLACK);
+                int16_t uvW = gFonts.measureText(FONT_SM, uvBuf);
+                drawUvSunGlyph(d, 706 - uvW - 12, ry + 13);
+                gFonts.drawRightText(d, FONT_SM, 706, ry + 3, uvBuf, uvCol);
 
                 char tBuf[12];
                 snprintf(tBuf, sizeof(tBuf), "%d°C", hp.tempC);
@@ -251,7 +296,7 @@ void renderWeatherPage(DisplayType& d, const struct tm& nowTm,
                 gFonts.drawRightText(d, FONT_SM, 772, ry + 3, tBuf, tCol);
             }
         } else {
-            gFonts.drawCenteredText(d, FONT_SM, 628, 318, "未能讀取逐時預報", C_RED);
+            gFonts.drawCenteredText(d, FONT_SM, 595, 318, "未能讀取逐時預報", C_RED);
         }
 
         drawTabBar(d, 2);
@@ -266,7 +311,7 @@ void renderForecastPage(DisplayType& d, const struct tm& nowTm,
     d.firstPage();
     do {
         d.fillScreen(C_WHITE);
-        drawTopHeader(d, nowTm, "五天預報", C_BLUE, st);
+        drawTopHeader(d, nowTm, st);
 
         for (int i = 0; i < 5; i++) {
             int16_t x = 16 + i * 155;

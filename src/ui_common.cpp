@@ -3,74 +3,97 @@
 
 static const char* kWeekdaysTc[] = {"日", "一", "二", "三", "四", "五", "六"};
 
-static void drawWifiBars(DisplayType& d, int16_t x, int16_t y, bool ok, int rssi, uint16_t barCol) {
-    if (!ok) {
-        // Red X mark
-        d.drawLine(x, y + 3, x + 12, y + 15, barCol);
-        d.drawLine(x + 1, y + 3, x + 13, y + 15, barCol);
-        d.drawLine(x + 12, y + 3, x, y + 15, barCol);
-        d.drawLine(x + 13, y + 3, x + 1, y + 15, barCol);
-        return;
+static void drawWifiLogo(DisplayType& d, int16_t cx, int16_t cy, bool ok, uint16_t col, uint16_t bgCol) {
+    // Classic 3-tier Wi-Fi fan waves centered above bottom dot (cx, cy+5)
+    int16_t baseY = cy + 6;
+    d.fillCircle(cx, baseY, 2, col);
+
+    for (int rIdx = 0; rIdx < 2; rIdx++) {
+        float r = (rIdx == 0) ? 6.5f : 11.0f;
+        for (int deg = -132; deg <= -48; deg += 3) {
+            float rad = deg * 0.0174533f;
+            int16_t px = cx + (int16_t)lroundf(cosf(rad) * r);
+            int16_t py = baseY + (int16_t)lroundf(sinf(rad) * r);
+            d.fillRect(px, py, 2, 2, col);
+        }
     }
-    int bars = (rssi >= -62) ? 3 : ((rssi >= -76) ? 2 : 1);
-    for (int i = 0; i < 3; i++) {
-        int16_t bh = 5 + i * 4;
-        int16_t bx = x + i * 5;
-        int16_t by = y + 16 - bh;
-        if (i < bars) d.fillRect(bx, by, 3, bh, barCol);
-        else d.drawRect(bx, by, 3, bh, barCol);
+
+    if (!ok) {
+        // Mask gap along X then draw crisp white X cross for disconnected Wi-Fi
+        for (int dx = -1; dx <= 1; dx++) {
+            d.drawLine(cx - 8 + dx, cy - 6, cx + 8 + dx, baseY + 1, bgCol);
+            d.drawLine(cx + 8 + dx, cy - 6, cx - 8 + dx, baseY + 1, bgCol);
+        }
+        d.drawLine(cx - 8, cy - 6, cx + 8, baseY + 1, C_BLACK);
+        d.drawLine(cx - 7, cy - 6, cx + 9, baseY + 1, C_BLACK);
+        d.drawLine(cx + 8, cy - 6, cx - 8, baseY + 1, C_BLACK);
+        d.drawLine(cx + 7, cy - 6, cx - 9, baseY + 1, C_BLACK);
     }
 }
 
-void drawTopHeader(DisplayType& d, const struct tm& nowTm, const char* badgeText,
-                   uint16_t badgeColor, const SystemStatus& st) {
+static void drawHeaderAlertPill(DisplayType& d, int16_t& curX, int16_t maxRight,
+                                const char* label, uint16_t bgCol) {
+    if (!label || !label[0]) return;
+    int16_t bw = gFonts.measureText(FONT_SM, label) + 14;
+    if (curX + bw > maxRight) return;
+
+    d.fillRoundRect(curX, 9, bw, 30, 5, bgCol);
+    if (bgCol == C_YELLOW) {
+        // White font on yellow with 1px black shadow for e-Paper legibility
+        gFonts.drawCenteredText(d, FONT_SM, curX + bw / 2 + 1, 14, label, C_BLACK);
+    }
+    gFonts.drawCenteredText(d, FONT_SM, curX + bw / 2, 13, label, C_WHITE);
+    curX += bw + 6;
+}
+
+void drawTopHeader(DisplayType& d, const struct tm& nowTm, const SystemStatus& st) {
     d.fillRect(0, 0, 800, 48, C_BLACK);
 
     char dateBuf[40];
     const char* wk = (nowTm.tm_wday >= 0 && nowTm.tm_wday <= 6) ? kWeekdaysTc[nowTm.tm_wday] : "-";
     snprintf(dateBuf, sizeof(dateBuf), "%d月%d日 (週%s) %02d:%02d",
              nowTm.tm_mon + 1, nowTm.tm_mday, wk, nowTm.tm_hour, nowTm.tm_min);
-    gFonts.drawText(d, FONT_MD, 14, 10, dateBuf, C_WHITE);
+    gFonts.drawText(d, FONT_MD, 12, 10, dateBuf, C_WHITE);
 
-    // Mode Badge
-    int16_t curX = 276;
-    if (badgeText && badgeText[0] != '\0') {
-        int16_t bw = gFonts.measureText(FONT_SM, badgeText) + 18;
-        d.fillRoundRect(curX, 9, bw, 30, 5, badgeColor);
-        uint16_t fg = (badgeColor == C_YELLOW || badgeColor == C_WHITE) ? C_BLACK : C_WHITE;
-        gFonts.drawCenteredText(d, FONT_SM, curX + bw / 2, 13, badgeText, fg);
-        curX += bw + 10;
-    }
-
-    // Wi-Fi & Data Connectivity Status Pill
+    // Compact Wi-Fi Logo Pill on the right (left of battery)
     uint16_t netBg = C_RED;
-    uint16_t netFg = C_WHITE;
-    const char* netLabel = "Wi-Fi 斷線";
+    uint16_t logoCol = C_WHITE;
+    int16_t pillW = 38;
+    bool dataWarn = false;
     if (st.wifiOk && st.dataOk) {
         netBg = C_GREEN;
-        netFg = C_WHITE;
-        netLabel = "Wi-Fi・連線正常";
     } else if (st.wifiOk && !st.dataOk) {
         netBg = C_YELLOW;
-        netFg = C_BLACK;
-        netLabel = "Wi-Fi✓・數據失敗";
+        logoCol = C_BLACK;
+        pillW = 48;
+        dataWarn = true;
+    }
+    int16_t pillX = 690 - pillW;
+    d.fillRoundRect(pillX, 9, pillW, 30, 5, netBg);
+    drawWifiLogo(d, pillX + 19, 25, st.wifiOk, logoCol, netBg);
+    if (dataWarn) {
+        gFonts.drawText(d, FONT_SM, pillX + 35, 13, "!", C_RED);
     }
 
-    int16_t lblW = gFonts.measureText(FONT_SM, netLabel);
-    int16_t pillW = 24 + lblW + 14;
-    int16_t pillX = 678 - pillW;
-    if (pillX < curX) pillX = curX;
-    d.fillRoundRect(pillX, 9, pillW, 30, 5, netBg);
-    drawWifiBars(d, pillX + 7, 14, st.wifiOk, st.rssi, netFg);
-    gFonts.drawText(d, FONT_SM, pillX + 26, 13, netLabel, netFg);
+    // Middle Alerts: only shown when tunnel busy/congested or MTR interrupted
+    int16_t curX = 270;
+    int16_t maxRight = pillX - 6;
+    if (st.tkotStatus == 1)        drawHeaderAlertPill(d, curX, maxRight, "將隧 擠塞", C_RED);
+    else if (st.tkotStatus == 2)   drawHeaderAlertPill(d, curX, maxRight, "將隧 繁忙", C_YELLOW);
+
+    if (st.tkolttStatus == 1)      drawHeaderAlertPill(d, curX, maxRight, "將藍隧道 擠塞", C_RED);
+    else if (st.tkolttStatus == 2) drawHeaderAlertPill(d, curX, maxRight, "將藍隧道 繁忙", C_YELLOW);
+
+    if (st.mtrAlert == 1)          drawHeaderAlertPill(d, curX, maxRight, "港鐵服務受阻", C_RED);
+    else if (st.mtrAlert == 2)     drawHeaderAlertPill(d, curX, maxRight, "港鐵延誤", C_YELLOW);
 
     // Battery icon + percentage on top right
     char batBuf[16];
     snprintf(batBuf, sizeof(batBuf), "%d%%", st.battPct);
     uint16_t batCol = (st.battPct <= 20) ? C_RED : (st.battPct <= 45 ? C_YELLOW : C_GREEN);
-    gFonts.drawRightText(d, FONT_SM, 742, 13, batBuf, C_WHITE);
+    gFonts.drawRightText(d, FONT_SM, 744, 13, batBuf, C_WHITE);
 
-    int16_t ix = 748, iy = 15, iw = 34, ih = 18;
+    int16_t ix = 750, iy = 15, iw = 34, ih = 18;
     d.drawRect(ix, iy, iw, ih, C_WHITE);
     d.fillRect(ix + iw, iy + 5, 4, 8, C_WHITE);
     int16_t fillW = ((iw - 4) * constrain(st.battPct, 0, 100)) / 100;
@@ -100,22 +123,77 @@ void drawTabBar(DisplayType& d, uint8_t currentPageIdx) {
     }
 }
 
+static void fitUtf8Width(char* buf, size_t bufSz, int16_t maxW) {
+    if (gFonts.measureText(FONT_SM, buf) <= maxW) return;
+    size_t len = strlen(buf);
+    while (len > 0) {
+        do { len--; } while (len > 0 && (((uint8_t)buf[len] & 0xC0) == 0x80));
+        buf[len] = '\0';
+        char cand[224];
+        snprintf(cand, sizeof(cand), "%s…", buf);
+        if (gFonts.measureText(FONT_SM, cand) <= maxW) {
+            strlcpy(buf, cand, bufSz);
+            return;
+        }
+    }
+}
+
 void drawMiniWeatherStrip(DisplayType& d, const WeatherData& w,
                           const SystemStatus& st, const char* fallbackText) {
     d.drawRoundRect(16, 400, 768, 28, 5, C_BLACK);
-    char miniBuf[192];
+
+    int16_t centerX = 400;
+    int16_t maxTextW = 752;
+
+    if (w.valid && w.warningText[0] != '\0') {
+        char warnBuf[216];
+        snprintf(warnBuf, sizeof(warnBuf), "警告：%s", w.warningText);
+        fitUtf8Width(warnBuf, sizeof(warnBuf), 220);
+        int16_t warnW = gFonts.measureText(FONT_SM, warnBuf);
+        int16_t pillW = warnW + 12;
+        d.fillRoundRect(19, 403, pillW, 22, 4, C_RED);
+        gFonts.drawText(d, FONT_SM, 25, 404, warnBuf, C_WHITE);
+
+        int16_t remLeft = 19 + pillW + 8;
+        int16_t remRight = 778;
+        maxTextW = remRight - remLeft;
+        centerX = remLeft + maxTextW / 2;
+    }
+
+    char miniBuf[224];
     if (w.valid && st.shtValid) {
         if (w.forecastValid && w.dayCount > 0) {
+            const char* tmrDesc = hkoIconToTc(w.days[0].iconCode);
             snprintf(miniBuf, sizeof(miniBuf),
-                     "室外(%s) %d°C %s  |  室內 %.1f°C %d%%  |  明日 %d–%d°C",
+                     "室外(%s) %d°C %s  |  室內 %.1f°C 濕度%d%%  |  明日 %d–%d°C %s",
                      w.stationName, w.tkoTemp, w.weatherDesc,
                      st.indoorTemp, (int)(st.indoorRh + 0.5f),
-                     w.days[0].minTemp, w.days[0].maxTemp);
+                     w.days[0].minTemp, w.days[0].maxTemp, tmrDesc);
+            if (gFonts.measureText(FONT_SM, miniBuf) > maxTextW) {
+                snprintf(miniBuf, sizeof(miniBuf),
+                         "室外 %d°C %s | 室內 %.1f°C 濕度%d%% | 明日 %d–%d°C %s",
+                         w.tkoTemp, w.weatherDesc,
+                         st.indoorTemp, (int)(st.indoorRh + 0.5f),
+                         w.days[0].minTemp, w.days[0].maxTemp, tmrDesc);
+            }
+            if (gFonts.measureText(FONT_SM, miniBuf) > maxTextW) {
+                snprintf(miniBuf, sizeof(miniBuf),
+                         "室外 %d°C %s | 室內 %.1f°C %d%% | 明日 %d–%d°C",
+                         w.tkoTemp, w.weatherDesc,
+                         st.indoorTemp, (int)(st.indoorRh + 0.5f),
+                         w.days[0].minTemp, w.days[0].maxTemp);
+            }
         } else {
             snprintf(miniBuf, sizeof(miniBuf),
-                     "室外(%s) %d°C %s  |  室內 %.1f°C %d%%",
+                     "室外(%s) %d°C %s  |  室內 %.1f°C 濕度%d%%",
                      w.stationName, w.tkoTemp, w.weatherDesc,
                      st.indoorTemp, (int)(st.indoorRh + 0.5f));
+            if (gFonts.measureText(FONT_SM, miniBuf) > maxTextW) {
+                snprintf(miniBuf, sizeof(miniBuf),
+                         "室外 %d°C %s | 室內 %.1f°C 濕度%d%%",
+                         w.tkoTemp, w.weatherDesc,
+                         st.indoorTemp, (int)(st.indoorRh + 0.5f));
+            }
         }
     } else if (st.shtValid) {
         snprintf(miniBuf, sizeof(miniBuf), "室內 %.1f°C  相對濕度 %d%%",
@@ -123,7 +201,7 @@ void drawMiniWeatherStrip(DisplayType& d, const WeatherData& w,
     } else {
         strlcpy(miniBuf, fallbackText ? fallbackText : "", sizeof(miniBuf));
     }
-    gFonts.drawCenteredText(d, FONT_SM, 400, 403, miniBuf, C_BLACK);
+    gFonts.drawCenteredText(d, FONT_SM, centerX, 403, miniBuf, C_BLACK);
 }
 
 static void drawSun(DisplayType& d, int16_t cx, int16_t cy, int16_t r) {

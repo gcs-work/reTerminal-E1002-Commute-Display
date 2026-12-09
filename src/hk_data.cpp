@@ -303,21 +303,7 @@ bool fetchTdTraffic(TrafficData& out, const char* primaryLoc) {
     return out.valid;
 }
 
-static const char* mtrCodeToTc(const char* code) {
-    if (!code) return "-";
-    if (strcmp(code, "POA") == 0) return "寶琳";
-    if (strcmp(code, "HAH") == 0) return "坑口";
-    if (strcmp(code, "LHP") == 0) return "康城";
-    if (strcmp(code, "TKO") == 0) return "將軍澳";
-    if (strcmp(code, "TIK") == 0) return "調景嶺";
-    if (strcmp(code, "YAT") == 0) return "油塘";
-    if (strcmp(code, "QUB") == 0) return "鰂魚涌";
-    if (strcmp(code, "NOP") == 0) return "北角";
-    return code;
-}
-
 static bool parseIsoEpoch(const char* iso, time_t& outEpoch, char* outHm, size_t hmSz) {
-    // Handles "YYYY-MM-DD HH:MM:SS" (MTR) and "YYYY-MM-DDTHH:MM:SS+08:00" (KMB/CTB)
     if (!iso || strlen(iso) < 19) return false;
     struct tm t{};
     if (sscanf(iso, "%d-%d-%d%*c%d:%d:%d",
@@ -333,67 +319,69 @@ static bool parseIsoEpoch(const char* iso, time_t& outEpoch, char* outHm, size_t
     return (outEpoch > 0);
 }
 
-static void fetchMtrTko(TransitData& out) {
-    out.plat1.platNo = 1;
-    out.plat1.count = 0;
-    out.plat2.platNo = 2;
-    out.plat2.count = 0;
-    out.mtrValid = false;
-    out.mtrApiOk = false;
-    out.mtrDelay = false;
-    out.mtrStatus = 1;
-    out.mtrAlertMsg[0] = '\0';
+static void fetchOneMtrLine(MtrLineStatus& out, const char* nameTc, const char* line, const char* sta) {
+    strlcpy(out.nameTc, nameTc, sizeof(out.nameTc));
+    out.apiOk = false;
+    out.normal = true;
+    out.delayed = false;
+    out.ended = false;
+    out.status = 1;
+    out.alertMsg[0] = '\0';
 
+    char url[128];
+    snprintf(url, sizeof(url),
+             "https://rt.data.gov.hk/v1/transport/mtr/getSchedule.php?line=%s&sta=%s&lang=TC",
+             line, sta);
     String body;
-    if (!httpsGetString("https://rt.data.gov.hk/v1/transport/mtr/getSchedule.php?line=TKL&sta=TKO&lang=TC", body)) {
-        return;
-    }
+    if (!httpsGetString(url, body)) return;
+
+    JsonDocument filter;
+    filter["status"] = true;
+    filter["isdelay"] = true;
+    filter["message"] = true;
+    filter["error"]["errorCode"] = true;
 
     JsonDocument doc;
-    DeserializationError err = deserializeJson(doc, body);
+    DeserializationError err = deserializeJson(doc, body, DeserializationOption::Filter(filter));
     if (err) {
-        LOG_PRINTF("[mtr] JSON error: %s\n", err.c_str());
+        LOG_PRINTF("[mtr] %s JSON error: %s\n", line, err.c_str());
         return;
     }
 
-    out.mtrApiOk = true;
-    out.mtrStatus = doc["status"] | 0;
-    out.mtrDelay = (strcmp(doc["isdelay"] | "N", "Y") == 0);
-    if (out.mtrStatus != 1) {
-        strlcpy(out.mtrAlertMsg, doc["message"] | "港鐵服務受阻或有特別列車安排", sizeof(out.mtrAlertMsg));
-        LOG_PRINTF("[mtr] status=%d msg=%s\n", out.mtrStatus, out.mtrAlertMsg);
-        return;
-    }
-
-    JsonObject tko = doc["data"]["TKL-TKO"].as<JsonObject>();
-    if (tko.isNull()) return;
-
-    const char* curr = tko["curr_time"] | "";
-    if (strlen(curr) >= 16) {
-        snprintf(out.mtrCurrTime, sizeof(out.mtrCurrTime), "%.5s", curr + 11);
-    }
-
-    auto readArr = [&](const char* key) {
-        JsonArray arr = tko[key].as<JsonArray>();
-        for (JsonObject tr : arr) {
-            if (strcmp(tr["valid"] | "N", "Y") != 0) continue;
-            int plat = atoi(tr["plat"] | "0");
-            MtrPlatform* target = (plat == 1) ? &out.plat1 : (plat == 2 ? &out.plat2 : nullptr);
-            if (!target || target->count >= 3) continue;
-
-            MtrTrain& m = target->trains[target->count++];
-            strlcpy(m.destTc, mtrCodeToTc(tr["dest"] | ""), sizeof(m.destTc));
-            const char* tmStr = tr["time"] | "";
-            if (strlen(tmStr) >= 16) snprintf(m.timeHm, sizeof(m.timeHm), "%.5s", tmStr + 11);
-            else strlcpy(m.timeHm, "--:--", sizeof(m.timeHm));
-            m.ttnt = atoi(tr["ttnt"] | "-1");
-            m.valid = true;
-            out.mtrValid = true;
+    out.apiOk = true;
+    out.status = doc["status"] | 0;
+    if (out.status == 1) {
+        out.delayed = (strcmp(doc["isdelay"] | "N", "Y") == 0);
+        out.normal = !out.delayed;
+        if (out.delayed) {
+            strlcpy(out.alertMsg, "列車服務延誤", sizeof(out.alertMsg));
         }
-    };
+    } else {
+        const char* errCode = doc["error"]["errorCode"] | "";
+        const char* msg = doc["message"] | "";
+        if (strcmp(errCode, "NT-204") == 0 || strstr(msg, "contents are empty") != nullptr) {
+            // Nightly non-service hours ("The contents are empty!"): not an incident
+            out.ended = true;
+            out.normal = true;
+        } else {
+            out.normal = false;
+            strlcpy(out.alertMsg, msg[0] ? msg : "服務受阻或特別安排", sizeof(out.alertMsg));
+        }
+    }
+}
 
-    readArr("UP");
-    readArr("DOWN");
+void fetchMtrStatus(TransitData& out) {
+    fetchOneMtrLine(out.mtrLines[0], "將軍澳線", "TKL", "TKO");
+    fetchOneMtrLine(out.mtrLines[1], "觀塘線",   "KTL", "TIK");
+    fetchOneMtrLine(out.mtrLines[2], "港島線",   "ISL", "NOP");
+
+    out.mtrApiOk = (out.mtrLines[0].apiOk || out.mtrLines[1].apiOk || out.mtrLines[2].apiOk);
+    out.mtrAnyAlert = false;
+    for (int i = 0; i < 3; i++) {
+        if (out.mtrLines[i].apiOk && !out.mtrLines[i].normal) {
+            out.mtrAnyAlert = true;
+        }
+    }
 }
 
 static void fetchBusEta(BusRouteInfo& b, const char* url, const char* expectedDir, time_t nowEpoch) {
@@ -405,6 +393,7 @@ static void fetchBusEta(BusRouteInfo& b, const char* url, const char* expectedDi
 
     JsonDocument filter;
     filter["data"][0]["dir"] = true;
+    filter["data"][0]["seq"] = true;
     filter["data"][0]["eta"] = true;
     filter["data"][0]["rmk_tc"] = true;
 
@@ -428,6 +417,7 @@ static void fetchBusEta(BusRouteInfo& b, const char* url, const char* expectedDi
         time_t etaEpoch = 0;
         char hm[8] = "";
         if (!parseIsoEpoch(etaStr, etaEpoch, hm, sizeof(hm))) continue;
+        if (etaEpoch + 60 < nowEpoch) continue;
 
         int diffMin = (int)((etaEpoch - nowEpoch + 20) / 60);
         if (diffMin < 0) diffMin = 0;
@@ -436,39 +426,49 @@ static void fetchBusEta(BusRouteInfo& b, const char* url, const char* expectedDi
         strlcpy(e.timeHm, hm, sizeof(e.timeHm));
         e.minutes = diffMin;
         const char* rmk = item["rmk_tc"] | "";
-        e.isScheduled = (strstr(rmk, "原定") != nullptr);
+        int seq = item["seq"] | 0;
+        e.isScheduled = (strstr(rmk, "原定") != nullptr || seq == 1);
         e.valid = true;
     }
+}
+
+static void setBusMeta(BusRouteInfo& b, const char* route, const char* op,
+                       const char* dest, const char* stop, const char* via, uint8_t tunnelIdx) {
+    strlcpy(b.route, route, sizeof(b.route));
+    strlcpy(b.operatorName, op, sizeof(b.operatorName));
+    strlcpy(b.destTc, dest, sizeof(b.destTc));
+    strlcpy(b.stopTc, stop, sizeof(b.stopTc));
+    strlcpy(b.viaTc, via, sizeof(b.viaTc));
+    b.tunnelIdx = tunnelIdx;
 }
 
 bool fetchTransitData(TransitData& out, const struct tm& nowTm) {
     time_t nowEpoch = mktime(const_cast<struct tm*>(&nowTm));
     if (nowEpoch < 1700000000) nowEpoch = time(nullptr);
 
-    fetchMtrTko(out);
+    fetchMtrStatus(out);
 
-    // [0] KMB 296D -> 九龍站 @ 唐明街公園
-    strlcpy(out.buses[0].route, "296D", sizeof(out.buses[0].route));
-    strlcpy(out.buses[0].operatorName, "九巴", sizeof(out.buses[0].operatorName));
-    strlcpy(out.buses[0].destTc, "九龍站", sizeof(out.buses[0].destTc));
-    strlcpy(out.buses[0].stopTc, "唐明街公園", sizeof(out.buses[0].stopTc));
-    fetchBusEta(out.buses[0], "https://data.etabus.gov.hk/v1/transport/kmb/eta/AB5CF1D729028A16/296D/1", "O", nowEpoch);
+    // Left column: [0]=290E (top, 將藍 -> 0), [1]=296D (mid, 將隧 -> 1), [2]=793 (bot, 將隧 -> 1)
+    setBusMeta(out.buses[0], "290E", "九巴", "荃灣西站", "將軍澳中心", "葵芳・大窩口・荃灣", 0);
+    fetchBusEta(out.buses[0], "https://data.etabus.gov.hk/v1/transport/kmb/eta/A1C5849926BE3289/290E/1", "O", nowEpoch);
 
-    // [1] CTB 793 -> 蘇屋 @ 將軍澳天主教小學
-    strlcpy(out.buses[1].route, "793", sizeof(out.buses[1].route));
-    strlcpy(out.buses[1].operatorName, "城巴", sizeof(out.buses[1].operatorName));
-    strlcpy(out.buses[1].destTc, "蘇屋", sizeof(out.buses[1].destTc));
-    strlcpy(out.buses[1].stopTc, "將軍澳天主教小學", sizeof(out.buses[1].stopTc));
-    fetchBusEta(out.buses[1], "https://rt.data.gov.hk/v2/transport/citybus/eta/CTB/002915/793", "O", nowEpoch);
+    setBusMeta(out.buses[1], "296D", "九巴", "九龍站", "唐明街公園", "佐敦・尖沙咀・柯士甸", 1);
+    fetchBusEta(out.buses[1], "https://data.etabus.gov.hk/v1/transport/kmb/eta/AB5CF1D729028A16/296D/1", "O", nowEpoch);
 
-    // [2] CTB 796P -> 尖沙咀東 @ 唐明街公園 (TKO Spot)
-    strlcpy(out.buses[2].route, "796P", sizeof(out.buses[2].route));
-    strlcpy(out.buses[2].operatorName, "城巴", sizeof(out.buses[2].operatorName));
-    strlcpy(out.buses[2].destTc, "尖沙咀東", sizeof(out.buses[2].destTc));
-    strlcpy(out.buses[2].stopTc, "唐明街公園", sizeof(out.buses[2].stopTc));
-    fetchBusEta(out.buses[2], "https://rt.data.gov.hk/v2/transport/citybus/eta/CTB/002906/796P", "O", nowEpoch);
+    setBusMeta(out.buses[2], "793", "城巴", "蘇屋", "彩明苑彩貴閣", "九龍灣・九龍城・旺角・深水埗", 1);
+    fetchBusEta(out.buses[2], "https://rt.data.gov.hk/v2/transport/citybus/eta/CTB/002916/793", "O", nowEpoch);
 
-    out.busValid = (out.buses[0].fetchOk || out.buses[1].fetchOk || out.buses[2].fetchOk);
+    // Right column (under MTR panel): [3]=796P (mid, 將隧 -> 1), [4]=795X (bot, 將隧 -> 1)
+    setBusMeta(out.buses[3], "796P", "城巴", "尖沙咀東", "將軍澳站", "佐敦・尖沙咀", 1);
+    fetchBusEta(out.buses[3], "https://rt.data.gov.hk/v2/transport/citybus/eta/CTB/002918/796P", "O", nowEpoch);
+
+    setBusMeta(out.buses[4], "795X", "城巴", "蘇屋", "TKO Spot (唐明街)", "油麻地・旺角・美孚・長沙灣", 1);
+    fetchBusEta(out.buses[4], "https://rt.data.gov.hk/v2/transport/citybus/eta/CTB/002906/795X", "O", nowEpoch);
+
+    out.busValid = false;
+    for (int i = 0; i < 5; i++) {
+        if (out.buses[i].fetchOk) out.busValid = true;
+    }
     return (out.mtrApiOk || out.busValid);
 }
 
@@ -500,7 +500,7 @@ bool fetchHourlyAndSun(WeatherData& out, const struct tm& nowTm) {
     // 2. Open-Meteo next 6h hourly forecast for Tseung Kwan O (plus sunrise/sunset fallback)
     String omBody;
     const char* omUrl = "https://api.open-meteo.com/v1/forecast?latitude=22.3075&longitude=114.2600"
-                        "&hourly=temperature_2m,precipitation_probability,weather_code"
+                        "&hourly=temperature_2m,precipitation_probability,weather_code,uv_index"
                         "&daily=sunrise,sunset&timezone=Asia%2FHong_Kong&forecast_days=2";
     if (!httpsGetString(omUrl, omBody)) {
         return out.sunValid;
@@ -527,6 +527,7 @@ bool fetchHourlyAndSun(WeatherData& out, const struct tm& nowTm) {
     JsonArray temps = doc["hourly"]["temperature_2m"].as<JsonArray>();
     JsonArray rains = doc["hourly"]["precipitation_probability"].as<JsonArray>();
     JsonArray wmos  = doc["hourly"]["weather_code"].as<JsonArray>();
+    JsonArray uvs   = doc["hourly"]["uv_index"].as<JsonArray>();
 
     if (times.isNull() || temps.isNull()) return out.sunValid;
 
@@ -555,6 +556,8 @@ bool fetchHourlyAndSun(WeatherData& out, const struct tm& nowTm) {
                 out.hourly[h].tempC    = (int)lroundf(tVal);
                 out.hourly[h].rainProb = rains[i] | 0;
                 out.hourly[h].wmoCode  = wmos[i] | 0;
+                float uvVal = (!uvs.isNull() && i < uvs.size()) ? (uvs[i] | 0.0f) : 0.0f;
+                out.hourly[h].uvIndex  = (int)lroundf(uvVal);
                 out.hourly[h].valid    = true;
                 out.hourlyValid        = true;
                 break;

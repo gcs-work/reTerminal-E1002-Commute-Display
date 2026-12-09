@@ -18,11 +18,14 @@ struct SystemStatus {
     bool wifiOk = false;
     bool dataOk = false;
     int rssi = 0;
+    // Header alert states: 0=normal/none, 1=congested/disrupted(Red), 2=busy/delayed(Yellow)
+    uint8_t tkotStatus = 0;
+    uint8_t tkolttStatus = 0;
+    uint8_t mtrAlert = 0;
 };
 
-// Draw top bar (48px tall) with HK date/time, mode badge, Wi-Fi/connectivity status, and battery
-void drawTopHeader(DisplayType& d, const struct tm& nowTm, const char* badgeText,
-                   uint16_t badgeColor, const SystemStatus& st);
+// Draw top bar (48px tall) with HK date/time, tunnel/MTR alert badges, compact Wi-Fi logo, and battery
+void drawTopHeader(DisplayType& d, const struct tm& nowTm, const SystemStatus& st);
 
 // Draw bottom 4-tab page bar: [港鐵巴士] [隧道交通] [天氣主頁] [五天預報]
 void drawTabBar(DisplayType& d, uint8_t currentPageIdx);

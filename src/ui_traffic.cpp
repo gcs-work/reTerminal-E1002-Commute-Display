@@ -1,6 +1,16 @@
 #include "ui_traffic.h"
 #include "font_renderer.h"
 
+static void drawYellowTextOnWhite(DisplayType& d, uint8_t fontId, int16_t x, int16_t y, const char* txt) {
+    // 1px black outline makes yellow strokes crisp and legible on white e-Paper
+    static const int8_t DX[4] = { -1, 1, 0, 0 };
+    static const int8_t DY[4] = { 0, 0, -1, 1 };
+    for (int i = 0; i < 4; i++) {
+        gFonts.drawText(d, fontId, x + DX[i], y + DY[i], txt, C_BLACK);
+    }
+    gFonts.drawText(d, fontId, x, y, txt, C_YELLOW);
+}
+
 static void drawRoadSign(DisplayType& d, int16_t y, uint16_t signBg,
                          const TunnelItem& item, bool isFastest) {
     const int16_t x = 16;
@@ -21,11 +31,17 @@ static void drawRoadSign(DisplayType& d, int16_t y, uint16_t signBg,
     // Tunnel Name (Large Traditional Chinese)
     gFonts.drawText(d, FONT_LG, x + 86, y + 14, item.titleTc, C_WHITE);
 
+    // Right-side Journey Time Box (x=562, w=192, h=74; leaves room for 2-digit + 分鐘)
+    const int16_t tx = x + 562;
+    const int16_t ty = y + 11;
+    const int16_t tw = 192;
+    const int16_t th = 74;
+
     // Fastest badge next to title
     if (isFastest) {
         int16_t titleW = gFonts.measureText(FONT_LG, item.titleTc);
         int16_t bx = x + 98 + titleW;
-        if (bx + 114 < x + 580) {
+        if (bx + 114 < tx - 4) {
             d.fillRoundRect(bx, y + 18, 110, 28, 5, C_YELLOW);
             gFonts.drawCenteredText(d, FONT_SM, bx + 55, y + 21, "★ 最快路線", C_BLACK);
         }
@@ -38,12 +54,6 @@ static void drawRoadSign(DisplayType& d, int16_t y, uint16_t signBg,
     snprintf(dirBuf, sizeof(dirBuf), "%s%s", arrow, item.viaTc);
     uint16_t subCol = (signBg == C_GREEN) ? C_YELLOW : C_WHITE;
     gFonts.drawText(d, FONT_SM, x + 86, y + 58, dirBuf, subCol);
-
-    // Right-side Journey Time Box (x=600, w=170, h=74)
-    const int16_t tx = x + 584;
-    const int16_t ty = y + 11;
-    const int16_t tw = 170;
-    const int16_t th = 74;
 
     uint16_t boxBg = C_WHITE;
     uint16_t numCol = C_BLACK;
@@ -66,18 +76,21 @@ static void drawRoadSign(DisplayType& d, int16_t y, uint16_t signBg,
                     (item.journeyData == 1 ? "交通擠塞" : "無數據");
     } else {
         if (item.colourId == 1) {
-            boxBg = C_RED;
-            numCol = C_WHITE;
-            tagBg = C_YELLOW;
-            tagFg = C_BLACK;
+            // Red = congestion
+            boxBg = C_WHITE;
+            numCol = C_RED;
+            tagBg = C_RED;
+            tagFg = C_WHITE;
             statusTxt = "擠塞";
         } else if (item.colourId == 2) {
-            boxBg = C_YELLOW;
-            numCol = C_BLACK;
-            tagBg = C_BLACK;
-            tagFg = C_YELLOW;
+            // Yellow = busy
+            boxBg = C_WHITE;
+            numCol = C_YELLOW;
+            tagBg = C_YELLOW;
+            tagFg = C_BLACK;
             statusTxt = "繁忙";
         } else {
+            // Green = free
             boxBg = C_WHITE;
             numCol = C_GREEN;
             tagBg = C_GREEN;
@@ -95,15 +108,27 @@ static void drawRoadSign(DisplayType& d, int16_t y, uint16_t signBg,
         snprintf(minNum, sizeof(minNum), "%d", item.minutes);
         int16_t nw = gFonts.measureText(FONT_BIG, minNum);
         int16_t unitW = gFonts.measureText(FONT_SM, "分鐘");
-        int16_t totalW = nw + 4 + unitW;
-        int16_t startX = tx + (tw - 60 - totalW) / 2 + 4;
-        if (startX < tx + 8) startX = tx + 8;
+        const int16_t gap = 8;
+        int16_t totalW = nw + gap + unitW;
+        int16_t areaW = tw - 58;
+        int16_t startX = tx + (areaW - totalW) / 2 + 2;
+        if (startX < tx + 6) startX = tx + 6;
+        int16_t unitX = startX + nw + gap;
+        if (unitX + unitW > tx + tw - 57) {
+            unitX = tx + tw - 57 - unitW;
+        }
 
-        gFonts.drawText(d, FONT_BIG, startX, ty + 2, minNum, numCol);
-        gFonts.drawText(d, FONT_SM, startX + nw + 2, ty + 42, "分鐘", numCol);
+        if (numCol == C_YELLOW) {
+            drawYellowTextOnWhite(d, FONT_BIG, startX, ty + 2, minNum);
+            drawYellowTextOnWhite(d, FONT_SM, unitX, ty + 42, "分鐘");
+        } else {
+            gFonts.drawText(d, FONT_BIG, startX, ty + 2, minNum, numCol);
+            gFonts.drawText(d, FONT_SM, unitX, ty + 42, "分鐘", numCol);
+        }
 
-        // Status pill on right edge of time box
+        // Status indicator pill on right edge of time box
         d.fillRoundRect(tx + tw - 54, ty + 21, 46, 32, 5, tagBg);
+        d.drawRoundRect(tx + tw - 54, ty + 21, 46, 32, 5, C_BLACK);
         gFonts.drawCenteredText(d, FONT_SM, tx + tw - 31, ty + 26, statusTxt, tagFg);
     } else {
         gFonts.drawCenteredText(d, FONT_MD, tx + tw / 2, ty + 23, statusTxt, numCol);
@@ -119,9 +144,8 @@ void renderTrafficPage(DisplayType& d, const struct tm& nowTm,
     do {
         d.fillScreen(C_WHITE);
 
-        const char* modeBadge = isAutoMorning ? "早晨高峰模式" : "實時隧道交通";
-        uint16_t badgeCol = isAutoMorning ? C_YELLOW : C_BLUE;
-        drawTopHeader(d, nowTm, modeBadge, badgeCol, st);
+        (void)isAutoMorning;
+        drawTopHeader(d, nowTm, st);
 
         // Gantry Info Sub-header (y=52..82)
         d.fillRoundRect(16, 54, 768, 30, 5, C_BLACK);

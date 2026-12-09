@@ -22,6 +22,7 @@ struct HourlyPoint {
     int  tempC = 0;
     int  rainProb = 0;       // %
     int  wmoCode = 0;
+    int  uvIndex = 0;        // rounded UV index
     bool valid = false;
 };
 
@@ -68,17 +69,14 @@ struct TrafficData {
     TunnelItem tunnels[3]{};
 };
 
-struct MtrTrain {
-    char destTc[20] = "";
-    char timeHm[8] = "";
-    int  ttnt = -1;
-    bool valid = false;
-};
-
-struct MtrPlatform {
-    uint8_t platNo = 1;
-    MtrTrain trains[3]{};
-    uint8_t count = 0;
+struct MtrLineStatus {
+    char nameTc[16] = "";
+    bool apiOk = false;
+    bool normal = true;     // status == 1 && !isdelay (or NT-204 non-service hours)
+    bool delayed = false;   // isdelay == "Y"
+    bool ended = false;     // NT-204: service ended / before first train
+    int  status = 1;        // 1 = normal, 0 = ended or disruption
+    char alertMsg[120] = "";
 };
 
 struct BusEta {
@@ -93,23 +91,21 @@ struct BusRouteInfo {
     char operatorName[8] = "";
     char destTc[24] = "";
     char stopTc[40] = "";
+    char viaTc[72] = "";
+    uint8_t tunnelIdx = 1;  // 0 = TKOLTT (將藍), 1 = TKOT (將隧)
     BusEta etas[2]{};
     uint8_t count = 0;
     bool fetchOk = false;
 };
 
 struct TransitData {
-    bool mtrValid = false;
     bool mtrApiOk = false;
-    bool mtrDelay = false;
-    int  mtrStatus = 1;
-    char mtrAlertMsg[160] = "";
+    bool mtrAnyAlert = false;
+    // [0]=將軍澳線(TKL), [1]=觀塘線(KTL), [2]=港島線(ISL)
+    MtrLineStatus mtrLines[3]{};
     bool busValid = false;
-    char mtrCurrTime[12] = "";
-    MtrPlatform plat1{};
-    MtrPlatform plat2{};
-    // [0]=296D (九龍站 @ 唐明街公園), [1]=793 (蘇屋 @ 將軍澳天主教小學), [2]=796P (尖沙咀東 @ 唐明街公園)
-    BusRouteInfo buses[3]{};
+    // [0]=290E (top-L), [1]=296D (mid-L), [2]=793 (bot-L), [3]=796P (mid-R), [4]=795X (bot-R)
+    BusRouteInfo buses[5]{};
 };
 
 // Fetch HKO rhrread + fnd in Traditional Chinese
@@ -121,7 +117,10 @@ bool fetchHourlyAndSun(WeatherData& out, const struct tm& nowTm);
 // Fetch HK TD Journeytimev2.xml for TKO tunnels (primaryLoc = N11 or N13 or N08)
 bool fetchTdTraffic(TrafficData& out, const char* primaryLoc = "N11");
 
-// Fetch MTR TKO Station (Plat 1 & 2) + KMB 296D + CTB 793 & 796P
+// Fetch MTR line status (TKL/KTL/ISL) only
+void fetchMtrStatus(TransitData& out);
+
+// Fetch MTR line status (TKL/KTL/ISL) + KMB 290E, 296D & CTB 793, 796P, 795X
 bool fetchTransitData(TransitData& out, const struct tm& nowTm);
 
 // Helper: map HKO icon code to Traditional Chinese text

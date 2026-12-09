@@ -7,6 +7,7 @@
 #include <time.h>
 #include <sys/time.h>
 #include <esp_sleep.h>
+#include <esp_sntp.h>
 
 #include "app_log.h"
 #include "board_pins.h"
@@ -144,17 +145,33 @@ static bool connectWiFi(const AppConfig& cfg, uint32_t timeoutMs = 16000) {
     return false;
 }
 
+static volatile bool s_ntpSynced = false;
+
+static void onNtpSync(struct timeval* tv) {
+    (void)tv;
+    s_ntpSynced = true;
+}
+
 static bool syncNtpAndRtc(struct tm& nowTm) {
+    s_ntpSynced = false;
+    sntp_set_sync_status(SNTP_SYNC_STATUS_RESET);
+    sntp_set_time_sync_notification_cb(onNtpSync);
     configTzTime("HKT-8", "stdtime.gov.hk", "pool.ntp.org", "time.google.com");
-    for (int i = 0; i < 24; i++) {
-        if (getLocalTime(&nowTm, 250)) {
-            if (nowTm.tm_year + 1900 >= 2025) {
-                writePcf8563(nowTm);
-                LOG_PRINTF("[ntp] Synced HKT: %04d-%02d-%02d %02d:%02d:%02d\n",
-                           nowTm.tm_year + 1900, nowTm.tm_mon + 1, nowTm.tm_mday,
-                           nowTm.tm_hour, nowTm.tm_min, nowTm.tm_sec);
-                return true;
-            }
+
+    uint32_t start = millis();
+    while (!s_ntpSynced && sntp_get_sync_status() != SNTP_SYNC_STATUS_COMPLETED &&
+           (millis() - start < 6000)) {
+        delay(50);
+    }
+
+    if (s_ntpSynced || sntp_get_sync_status() == SNTP_SYNC_STATUS_COMPLETED) {
+        if (getLocalTime(&nowTm, 50) && nowTm.tm_year + 1900 >= 2025) {
+            writePcf8563(nowTm);
+            LOG_PRINTF("[ntp] Synced HKT: %04d-%02d-%02d %02d:%02d:%02d (%lu ms)\n",
+                       nowTm.tm_year + 1900, nowTm.tm_mon + 1, nowTm.tm_mday,
+                       nowTm.tm_hour, nowTm.tm_min, nowTm.tm_sec,
+                       (unsigned long)(millis() - start));
+            return true;
         }
     }
     LOG_PRINTLN(F("[ntp] Sync timed out, using RTC fallback"));
@@ -177,10 +194,6 @@ static void enterDeepSleep(uint64_t sleepSeconds) {
 }
 
 void setup() {
-    Serial1.begin(115200, SERIAL_8N1, LOG_RX_PIN, LOG_TX_PIN);
-    Serial.begin(115200);
-    delay(80);
-
     pinMode(LED_PIN, OUTPUT);
     ledOn();
 
@@ -193,6 +206,12 @@ void setup() {
     bool wokeFromTimer = (wakeCauses & (1U << ESP_SLEEP_WAKEUP_TIMER)) != 0;
     bool isColdBoot = (!wokeFromExt1 && !wokeFromTimer);
     bool forcePortal = false;
+
+    Serial1.begin(115200, SERIAL_8N1, LOG_RX_PIN, LOG_TX_PIN);
+    Serial.begin(115200);
+    if (!wokeFromExt1) {
+        delay(80);
+    }
 
     LOG_PRINTF("\n[E1002] Boot! wakeCauses=0x%lX PSRAM=%u bytes\n",
                (unsigned long)wakeCauses, (unsigned)ESP.getPsramSize());
@@ -208,14 +227,53 @@ void setup() {
             }
             if (millis() - t0 >= 2200) forcePortal = true;
             LOG_PRINTF("[btn] KEY0 Refresh (page=%u, portal=%d)\n", s_currentPage, (int)forcePortal);
-        } else if (mask & (1ULL << BTN_KEY1)) {
-            // Button 2 (Middle): Right Arrow -> next tab
-            s_currentPage = (s_currentPage + 1) % NUM_PAGES;
-            LOG_PRINTF("[btn] KEY1 Right -> page=%u\n", s_currentPage);
-        } else if (mask & (1ULL << BTN_KEY2)) {
-            // Button 3 (Left): Left Arrow -> previous tab
-            s_currentPage = (s_currentPage + NUM_PAGES - 1) % NUM_PAGES;
-            LOG_PRINTF("[btn] KEY2 Left -> page=%u\n", s_currentPage);
+        } else if ((mask & (1ULL << BTN_KEY1)) || (mask & (1ULL << BTN_KEY2))) {
+            // Left/Right arrow wakeup: apply 1st step, then wait up to 1s per press to jump multiple pages
+            auto waitRelease = [](uint8_t pin) -> bool {
+                uint32_t r0 = millis();
+                while (digitalRead(pin) == LOW) {
+                    if (millis() - r0 >= 1500) return false;
+                    delay(15);
+                }
+                delay(25);
+                return true;
+            };
+
+            auto handleJump = [&](uint8_t pin, uint8_t step, const char* label, uint32_t& lastPressMs) -> bool {
+                if (digitalRead(pin) != LOW) return false;
+                delay(15);
+                if (digitalRead(pin) != LOW) return false;
+                s_currentPage = (s_currentPage + step) % NUM_PAGES;
+                chirpButton();
+                LOG_PRINTF("[btn] %s -> page=%u (reset 1s)\n", label, s_currentPage);
+                if (!waitRelease(pin)) return true; // held too long: stop waiting
+                lastPressMs = millis();
+                return false;
+            };
+
+            uint8_t initialPin = (mask & (1ULL << BTN_KEY1)) ? BTN_KEY1 : BTN_KEY2;
+            uint8_t initialStep = (initialPin == BTN_KEY1) ? 1 : (NUM_PAGES - 1);
+            s_currentPage = (s_currentPage + initialStep) % NUM_PAGES;
+            LOG_PRINTF("[btn] %s -> page=%u (listening 1s for more)\n",
+                       (initialPin == BTN_KEY1) ? "KEY1 Right" : "KEY2 Left", s_currentPage);
+
+            if (waitRelease(initialPin)) {
+                uint32_t lastPressMs = millis();
+                while ((millis() - lastPressMs) < 1000) {
+                    if (handleJump(BTN_KEY1, 1, "KEY1 Right", lastPressMs)) break;
+                    if (handleJump(BTN_KEY2, NUM_PAGES - 1, "KEY2 Left", lastPressMs)) break;
+                    if (digitalRead(BTN_KEY0) == LOW) {
+                        delay(15);
+                        if (digitalRead(BTN_KEY0) == LOW) {
+                            chirpButton();
+                            waitRelease(BTN_KEY0);
+                            break;
+                        }
+                    }
+                    delay(15);
+                }
+            }
+            LOG_PRINTF("[btn] Final target page=%u\n", s_currentPage);
         }
     } else {
         // Cold boot / Reset / Timer wakeup
@@ -307,8 +365,10 @@ void setup() {
         if (s_currentPage == PAGE_TRAFFIC) {
             bool tdOk = fetchTdTraffic(s_traffic, cfg.jtisLoc);
             fetchHkoWeather(s_weather, cfg.district, true);
+            fetchMtrStatus(s_transit);
             st.dataOk = tdOk;
-            LOG_PRINTF("[data] traffic=%d weather=%d\n", (int)tdOk, (int)s_weather.valid);
+            LOG_PRINTF("[data] traffic=%d weather=%d mtr=%d\n",
+                       (int)tdOk, (int)s_weather.valid, (int)s_transit.mtrApiOk);
         } else if (s_currentPage == PAGE_TRANSIT) {
             bool trOk = fetchTransitData(s_transit, nowTm);
             fetchTdTraffic(s_traffic, cfg.jtisLoc);
@@ -322,9 +382,33 @@ void setup() {
             if (s_currentPage == PAGE_WEATHER) {
                 fetchHourlyAndSun(s_weather, nowTm);
             }
+            fetchTdTraffic(s_traffic, cfg.jtisLoc);
+            fetchMtrStatus(s_transit);
             st.dataOk = wOk;
-            LOG_PRINTF("[data] weather=%d forecast=%d hourly=%d sun=%d\n",
-                       (int)wOk, (int)s_weather.forecastValid, (int)s_weather.hourlyValid, (int)s_weather.sunValid);
+            LOG_PRINTF("[data] weather=%d forecast=%d hourly=%d sun=%d tkot=%d tkoltt=%d mtrAlert=%d\n",
+                       (int)wOk, (int)s_weather.forecastValid, (int)s_weather.hourlyValid, (int)s_weather.sunValid,
+                       s_traffic.tunnels[1].colourId, s_traffic.tunnels[0].colourId, (int)s_transit.mtrAnyAlert);
+        }
+
+        auto tunnelAlertCode = [](const TunnelItem& t) -> uint8_t {
+            if (!t.valid) return 0;
+            if (t.journeyType == 2) {
+                return (t.journeyData == 1 || t.journeyData == 3) ? 1 : 0;
+            }
+            if (t.colourId == 1) return 1; // congested -> Red
+            if (t.colourId == 2) return 2; // busy -> Yellow
+            return 0;
+        };
+        st.tkolttStatus = tunnelAlertCode(s_traffic.tunnels[0]);
+        st.tkotStatus   = tunnelAlertCode(s_traffic.tunnels[1]);
+        if (s_transit.mtrAnyAlert) {
+            bool anySuspended = false;
+            for (int i = 0; i < 3; i++) {
+                if (s_transit.mtrLines[i].apiOk && s_transit.mtrLines[i].status != 1 && !s_transit.mtrLines[i].ended) {
+                    anySuspended = true;
+                }
+            }
+            st.mtrAlert = anySuspended ? 1 : 2;
         }
 
         WiFi.disconnect(true);
@@ -357,6 +441,9 @@ void setup() {
     st.isHoliday    = plan.isPublicHoliday;
     st.nextWakeHour = plan.nextWakeHour;
     st.nextWakeMin  = plan.nextWakeMin;
+
+    // Refresh nowTm after HTTP fetches so the top status bar clock is current at render time
+    getLocalTime(&nowTm, 10);
 
     if (s_currentPage == PAGE_TRAFFIC) {
         renderTrafficPage(display, nowTm, s_traffic, s_weather, st, plan.isTrafficMode);

@@ -2,31 +2,38 @@
 
 A standalone, battery-powered ESP32-S3 firmware for the **Seeed Studio reTerminal E1002** (7.3" 6-color Spectra 6 e-Paper, `800×480`) tailored for daily life and commuting in **Tseung Kwan O (將軍澳), Hong Kong**.
 
-Runs completely standalone over Wi-Fi (no Home Assistant or external server required), featuring a Traditional Chinese (`繁體中文`) UI, deep-sleep power management, top-button interactive navigation, and an iPhone-friendly captive Wi-Fi setup portal.
+Runs completely standalone over Wi-Fi (no Home Assistant or external server required), featuring a Traditional Chinese (`繁體中文`) UI, NTP-synced hardware RTC, deep-sleep power management, 1-second multi-press tab jumping, and an iPhone-friendly captive Wi-Fi setup portal.
 
 ---
 
 ## Features
 
+### Global Top Status Bar
+- Displays live **HKT date/time** (synchronized via SNTP + `PCF8563` RTC on every refresh), compact **Wi-Fi logo** (**Green** = online & data OK, **Yellow + `!`** = Wi-Fi OK / fetch error, **Red + `X`** = disconnected), and **battery percentage/icon**.
+- Eliminates redundant page labels during normal conditions and only surfaces urgent **alert pills** across all tabs when needed: **`將隧 繁忙/擠塞`**, **`將藍隧道 繁忙/擠塞`**, and **`港鐵延誤/服務受阻`**.
+
 ### 4 Interactive Pages (Bottom 4-Tab Bar)
-1. **`港鐵巴士` (MTR & Bus Arrivals — Tseung Kwan O Station)**
-   - **Right Half — MTR Tseung Kwan O Station (`TKL-TKO`):** Next 3 trains with destinations & countdowns for **Platform 1** (`往 寶琳/康城`) and **Platform 2** (`往 北角/調景嶺`), plus automatic delay (`延誤`) and service interruption (`status != 1`) alert banners.
-   - **Left Half — Bus Real-Time / Scheduled ETAs (Next 2 Departures):**
-     - **KMB `296D`** → 九龍站 (`唐明街公園`)
-     - **Citybus `793`** → 蘇屋 (`將軍澳天主教小學`)
-     - **Citybus `796P`** → 尖沙咀東 (`TKO Spot / 唐明街公園`)
-     - Highlights arrivals **under 10 minutes in Red** (accounting for ~10 min walking time to the stops), labels un-departed KMB scheduled buses as **`未開車`**, and shows a color-coded **`將隧`** (TKO Tunnel) congestion pill next to `九巴/城巴`.
-   - **Bottom Strip:** Live outdoor/indoor temperature & tomorrow summary.
+1. **`港鐵巴士` (MTR Service Status & Bus ETAs — 3×2 Grid)**
+   - **Top-Right — MTR Tseung Kwan O & Connected Lines (`TKL-TKO`, `KTL-TIK`, `ISL-NOP`):**
+     - Monitors real-time service status across **Tseung Kwan O Line (`將軍澳線`)**, **Kwun Tong Line (`觀塘線`)**, and **Island Line (`港島線`)**, highlighting genuine disruptions or delays in Red/Yellow while cleanly showing **`已收車` / `未開出`** during nightly `NT-204` non-service hours.
+     - Automatically switches to show **First Train** times (`01:30–06:19`) before service starts and **Last Train** times (`22:00–01:29`) at night for `往 北角`, `往 寶琳`, and `往 康城` from TKO Station alongside live line status pills.
+   - **Bus Routes with Real-Time / Scheduled ETAs (Next 2 Departures):**
+     - **Top-Left — KMB `290E`** → 荃灣西站 (`將軍澳中心` · via 葵芳・大窩口・荃灣 · **`將藍`**)
+     - **Middle-Left — KMB `296D`** → 九龍站 (`唐明街公園` · via 佐敦・尖沙咀・柯士甸 · **`將隧`**)
+     - **Middle-Right — Citybus `796P`** → 尖沙咀東 (`將軍澳站` · via 佐敦・尖沙咀 · **`將隧`**)
+     - **Bottom-Left — Citybus `793`** → 蘇屋 (`彩明苑彩貴閣` · via 九龍灣・九龍城・旺角・深水埗 · **`將隧`**)
+     - **Bottom-Right — Citybus `795X`** → 蘇屋 (`TKO Spot (唐明街)` · via 油麻地・旺角・美孚・長沙灣 · **`將隧`**)
+     - Highlights arrivals **under 10 minutes in Red** (accounting for ~10 min walking time to the stops), labels un-departed KMB scheduled buses and first-stop (`seq == 1`) Citybus departures as **`未開車`**, and shows color-coded **`將隧`** (TKO Tunnel) or **`將藍`** (TKO–Lam Tin Tunnel) congestion badges next to `九巴/城巴`.
+   - **Bottom Mini Weather Strip:** Active HKO **`警告`** pill (when in force), outdoor station weather, indoor temperature + **`濕度`**, and tomorrow's temperature range + forecast summary.
 2. **`隧道交通` (HK Road-Sign Tunnel Travel Times)**
-   - Authentic Hong Kong green/blue expressway road-sign cards showing live HK Transport Department journey times & congestion colors (`暢順` / `繁忙` / `擠塞` + `★ 最快路線` badge) from TKO (`N11` / `N13` / `N08`):
+   - Authentic Hong Kong **Expressway Green** / **Trunk-Road Blue** directional signboards showing live HK Transport Department journey times (`分鐘`) and uniform status colors (**Green `暢順`** / **Yellow `繁忙`** / **Red `擠塞`** + `★ 最快路線` badge) from TKO (`N11` / `N13` / `N08`):
      - **Route 6:** 將軍澳—藍田隧道 (`TKOLTT`)
      - **Route 7:** 將軍澳隧道 (`TKOT`)
      - **Route 2:** 東區海底隧道 (`EH`)
-3. **`天氣主頁` (Current Weather, Sunrise/Sunset, Next 6 Hours & Indoor Sensor)**
-   - Live district outdoor temperature (`將軍澳`), humidity, UV index, and active warnings from the **Hong Kong Observatory (HKO)**.
-   - Official HKO **Today's Sunrise & Sunset** (`今日日出 / 今日日落`).
-   - **Indoor temperature & humidity** from the onboard **SHT40** sensor with comfort badge (`舒適` / `潮濕` / `乾燥` / `偏熱` / `偏涼`).
-   - **Tomorrow's forecast** + **Next 6 Hours hour-by-hour forecast** (weather icon, condition, rain probability %, temperature).
+   - **Bottom Mini Weather Strip:** Same unified warning + outdoor/indoor/tomorrow strip.
+3. **`天氣主頁` (50% / 50% Current Weather, Sunrise/Sunset, Next 6 Hours & Indoor Sensor)**
+   - **Left Column (50%):** Live HKO district weather (`將軍澳`), relative humidity, UV index, official **Today's Sunrise & Sunset** (`今日日出 / 今日日落`), active warnings, and **indoor SHT40** temperature, humidity, and comfort badge (`舒適` / `潮濕` / `乾燥` / `偏熱` / `偏涼`).
+   - **Right Column (50%):** **Tomorrow's forecast** card + **Next 6 Hours hour-by-hour forecast** (`未來 6 小時逐時天氣`) with weather icon, condition, **umbrella icon + rain probability %**, **sunglasses-sun icon + hourly UV index**, and temperature.
 4. **`五天預報` (5-Day Forecast & System Diagnostics)**
    - 5-day HKO forecast cards (temp range, humidity, rain probability, summary) + Wi-Fi RSSI, battery voltage/percentage, and JTIS station diagnostics.
 
@@ -52,9 +59,9 @@ The reTerminal E1002 wakes directly from ESP32-S3 deep sleep (`EXT1`) on any top
 
 | Physical Button | GPIO | Action |
 | :--- | :--- | :--- |
-| **Left (`←`)** | `GPIO 5` | Move one tab left |
-| **Middle (`→`)** | `GPIO 4` | Move one tab right |
-| **Right Green (`↻`)** | `GPIO 3` | Short press: refresh current tab · Hold **~2.5s**: open `E1002-Setup` Wi-Fi portal |
+| **Left (`←`)** | `GPIO 5` | Move one tab left (press again within 1s to jump multiple tabs) |
+| **Middle (`→`)** | `GPIO 4` | Move one tab right (press again within 1s to jump multiple tabs) |
+| **Right Green (`↻`)** | `GPIO 3` | Short press: refresh current tab (or confirm jump immediately) · Hold **~2.5s**: open `E1002-Setup` Wi-Fi portal |
 
 ---
 
@@ -114,6 +121,32 @@ pio run -t upload
 
 ---
 
+## Customizing & Repurposing This Dashboard
+
+Although tailored out-of-the-box for Tseung Kwan O, the codebase is modular so you can adapt it to **any Hong Kong neighbourhood**—or repurpose the hardware stack for entirely different use cases:
+
+### 1. Runtime Configuration (No Code Changes Required)
+Via the **`E1002-Setup`** Wi-Fi captive portal (`src/wifi_portal.*`), you can change at any time:
+- **HKO Weather District (`cfg.district`):** Any Hong Kong district supported by HKO `rhrread` (e.g., `將軍澳`, `觀塘`, `沙田`, `香港天文台`).
+- **Tunnel Starting Checkpoint (`cfg.jtisLoc`):** Switch between TKO TD JTIS v2 origin IDs (`N11` 寶邑路西行, `N13` 翠嶺路東行, `N08` 寶順路南行).
+
+### 2. Easy Source-Code Customizations
+| What to Change | File & Symbol | How to Adapt |
+| :--- | :--- | :--- |
+| **Bus Routes & Stops** | [`fetchTransitData`](src/hk_data.cpp) | Replace any of `out.buses[0..4]` with your own **KMB** (`data.etabus.gov.hk`) or **Citybus** (`rt.data.gov.hk/v2/transport/citybus`) route number, stop ID, destination, via label, and tunnel badge index. |
+| **MTR Station & Lines** | [`fetchMtrStatus`](src/hk_data.cpp), [`ui_transit.cpp`](src/ui_transit.cpp) | Swap `TKL`/`TKO`, `KTL`/`TIK`, `ISL`/`NOP` to any MTR line/station codes supported by `getSchedule.php`, and update the first/last train table in `drawMtrTrainWindow`. |
+| **Tunnel Starting Points & Routes** | [`initTunnelDefaults`](src/hk_data.cpp) | Map `tunnels[0..2]` to any origin/destination IDs published in TD `Journeytimev2.xml` (e.g., Cross-Harbour, Lion Rock, Tate's Cairn, Western Harbour) along with their HK route shield numbers. |
+| **Hourly Weather Coordinates** | [`fetchHourlyAndSun`](src/hk_data.cpp) | Change the Open-Meteo `latitude` & `longitude` parameters (`22.3075`, `114.2600`) to match your district. |
+| **Auto-Switch Schedule** | [`computeSchedulePlan`](src/hk_holidays.cpp) | Adjust rush-hour windows (`07:45–08:45`, `08:45–09:30`), refresh intervals (`5 min` / `30 min`), or holiday rules. |
+
+### 3. Potential Beyond Commuting
+Because the firmware already provides an **ESP32-S3 deep-sleep scheduler**, **PSRAM-cached full CJK font engine (`data/fonts.bin`)**, **onboard SHT40 + RTC**, and **6-color `800×480` Spectra 6 layout primitives**, this project can also serve as a starting point for:
+- **Home / Office Environmental & Energy Wall Panel:** Swap transit tabs for solar/inverter stats, Home Assistant REST entities, or air-quality (AQHI) feeds.
+- **Smart Desk Calendar & Noticeboard:** Replace the morning rush pages with iCal/Google Calendar events, family reminders, or meeting-room availability signs.
+- **Standalone Micro-Kiosk / Tracker:** Display stock/FX/flight boards or lab status monitors running for weeks per charge with zero external server infrastructure.
+
+---
+
 ## Project Structure
 
 ```text
@@ -126,11 +159,11 @@ pio run -t upload
 │   ├── font_renderer.*      # UTF-8 decoder + LittleFS/PSRAM O(1) CJK glyph renderer
 │   ├── hk_data.*            # HKO, TD JTIS v2, MTR, KMB, Citybus, Open-Meteo clients
 │   ├── hk_holidays.*        # 1823 holiday cache & time-based schedule planner
-│   ├── main.cpp             # Deep sleep, EXT1 button wake, RTC/NTP sync & page router
-│   ├── ui_common.*          # Header status bar, 4-tab bar, weather icons, setup screen
+│   ├── main.cpp             # Deep sleep, EXT1 button wake, multi-press jump & SNTP/RTC sync
+│   ├── ui_common.*          # Header status bar (alerts + Wi-Fi logo), tab bar, mini weather strip
 │   ├── ui_traffic.*         # HK road-sign tunnel travel time screen
-│   ├── ui_transit.*         # MTR TKO Station & KMB/Citybus ETA screen
-│   ├── ui_weather.*         # Weather Main (sunrise/sunset, 6h) & 5-Day Forecast screens
+│   ├── ui_transit.*         # 3x2 MTR status/first-last trains & KMB/Citybus ETA screen
+│   ├── ui_weather.*         # 50/50 Weather Main (UV, umbrella rain%, sunrise/sunset) & 5-Day Forecast
 │   └── wifi_portal.*        # Captive portal web UI & NVS config storage
 ├── tools/
 │   └── build_fonts.py       # Font pack generator using Noto Sans TC + Pillow
